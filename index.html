@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2D Stick Figure Pose Tracker</title>
+  <style>
+    body {
+      margin: 0;
+      background: #000;
+      color: #fff;
+      font-family: -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      overflow: hidden;
+    }
+    canvas {
+      max-width: 100vw;
+      max-height: 85vh;
+      background: #000;
+    }
+    video {
+      display: none; /* Hide raw camera feed */
+    }
+    button {
+      padding: 12px 24px;
+      font-size: 16px;
+      border-radius: 8px;
+      border: none;
+      background: #00e5ff;
+      color: #000;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    #status { margin: 10px; font-size: 14px; color: #aaa; }
+  </style>
+</head>
+<body>
+
+  <button id="startBtn">Start Camera</button>
+  <div id="status">Tap "Start Camera" to load model</div>
+  <video id="webcam" autoplay playsinline></video>
+  <canvas id="canvas"></canvas>
+
+  <script type="module">
+    import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.mjs";
+
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const startBtn = document.getElementById("startBtn");
+    const status = document.getElementById("status");
+
+    // Simplified stick-man bones
+    const STICK_CONNECTIONS = [
+      [11, 12], [11, 23], [12, 24], [23, 24], // torso
+      [11, 13], [13, 15],                     // left arm
+      [12, 14], [14, 16],                     // right arm
+      [23, 25], [25, 27],                     // left leg
+      [24, 26], [26, 28]                      // right leg
+    ];
+    const JOINT_IDS = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+
+    let poseLandmarker;
+    let lastVideoTime = -1;
+
+    async function init() {
+      status.innerText = "Loading MediaPipe Pose model...";
+      const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm"
+      );
+      poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numPoses: 1
+      });
+      status.innerText = "Ready! Starting camera...";
+      startCamera();
+    }
+
+    async function startCamera() {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" } // Rear camera; use "user" for front selfie camera
+      });
+      video.srcObject = stream;
+      video.addEventListener("loadeddata", () => {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        startBtn.style.display = "none";
+        status.innerText = "Tracking 2D Stick Figure";
+        predictLoop();
+      });
+    }
+
+    function predictLoop() {
+      const startTimeMs = performance.now();
+      if (lastVideoTime !== video.currentTime) {
+        lastVideoTime = video.currentTime;
+        const results = poseLandmarker.detectForVideo(video, startTimeMs);
+
+        // Clear to solid black background
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        if (results.landmarks && results.landmarks.length > 0) {
+          const lm = results.landmarks[0];
+          const w = canvas.width;
+          const h = canvas.height;
+
+          // 1. Draw bones (white lines)
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 6;
+          ctx.lineCap = "round";
+          for (const [startIdx, endIdx] of STICK_CONNECTIONS) {
+            const p1 = lm[startIdx];
+            const p2 = lm[endIdx];
+            ctx.beginPath();
+            ctx.moveTo(p1.x * w, p1.y * h);
+            ctx.lineTo(p2.x * w, p2.y * h);
+            ctx.stroke();
+          }
+
+          // 2. Draw head circle & neck
+          const nose = lm[0], lEar = lm[7], rEar = lm[8];
+          const headX = nose.x * w;
+          const headY = nose.y * h;
+          const headR = Math.max(18, Math.abs(lEar.x - rEar.x) * w * 0.7);
+          ctx.beginPath();
+          ctx.arc(headX, headY, headR, 0, 2 * Math.PI);
+          ctx.stroke();
+
+          const lSh = lm[11], rSh = lm[12];
+          ctx.beginPath();
+          ctx.moveTo(headX, headY + headR);
+          ctx.lineTo(((lSh.x + rSh.x) / 2) * w, ((lSh.y + rSh.y) / 2) * h);
+          ctx.stroke();
+
+          // 3. Draw joints (cyan dots)
+          ctx.fillStyle = "#00FFFF";
+          for (const j of JOINT_IDS) {
+            ctx.beginPath();
+            ctx.arc(lm[j].x * w, lm[j].y * h, 8, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+        }
+      }
+      requestAnimationFrame(predictLoop);
+    }
+
+    startBtn.addEventListener("click", init);
+  </script>
+</body>
+</html>
