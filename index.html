@@ -99,23 +99,24 @@
       position: absolute;
       top: 12px;
       left: 12px;
-      background: rgba(0, 0, 0, 0.72);
+      background: rgba(0, 0, 0, 0.76);
       border: 1px solid rgba(0, 229, 255, 0.45);
       border-radius: 10px;
       padding: 8px 12px;
-      font-size: 12px;
+      font-size: 11px;
       line-height: 1.5;
       color: #e0f7fa;
       font-variant-numeric: tabular-nums;
       z-index: 2;
-      min-width: 145px;
+      min-width: 220px;
       pointer-events: none;
     }
 
     .metric-row {
       display: flex;
       justify-content: space-between;
-      gap: 12px;
+      align-items: baseline;
+      gap: 10px;
     }
 
     .metric-label {
@@ -125,10 +126,18 @@
     .metric-val {
       font-weight: 600;
       color: #00e5ff;
+      text-align: right;
+    }
+
+    .conf {
+      color: #80cbc4;
+      font-weight: 400;
+      font-size: 10px;
+      margin-left: 3px;
     }
 
     .metric-divider {
-      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      border-top: 1px solid rgba(255, 255, 255, 0.14);
       margin: 4px 0;
     }
   </style>
@@ -142,23 +151,24 @@
     <button id="hrBtn">Connect WHOOP (HR)</button>
   </div>
   <div id="status">Tap "Start Camera" or "Connect WHOOP (HR)"</div>
-  <div id="metricsHud">
-    <div class="metric-row"><span class="metric-label">L / R Elbow</span><span class="metric-val" id="mElbow">--° /
-        --°</span></div>
-    <div class="metric-row"><span class="metric-label">L / R Knee</span><span class="metric-val" id="mKnee">--° /
-        --°</span></div>
-    <div class="metric-row"><span class="metric-label">Torso Lean</span><span class="metric-val" id="mLean">--°</span>
-    </div>
-    <div class="metric-divider"></div>
-    <div class="metric-row"><span class="metric-label">Arm Sym Δ</span><span class="metric-val" id="mArmSym">--°</span>
-    </div>
-    <div class="metric-row"><span class="metric-label">Knee Sym Δ</span><span class="metric-val"
-        id="mKneeSym">--°</span></div>
-    <div class="metric-row"><span class="metric-label">Velocity</span><span class="metric-val" id="mVel">--</span></div>
-    <div class="metric-row"><span class="metric-label">Confidence</span><span class="metric-val" id="mConf">--%</span>
-    </div>
-  </div>
+
   <div class="canvas-wrapper">
+    <div id="metricsHud">
+      <div class="metric-row"><span class="metric-label">L / R Elbow</span><span class="metric-val" id="mElbow">--° / --°</span></div>
+      <div class="metric-row"><span class="metric-label">L / R Knee</span><span class="metric-val" id="mKnee">--° / --°</span></div>
+      <div class="metric-row"><span class="metric-label">L / R Hip Flex</span><span class="metric-val" id="mHip">--° / --°</span></div>
+      <div class="metric-row"><span class="metric-label">Torso Lean</span><span class="metric-val" id="mLean">--°</span></div>
+      <div class="metric-divider"></div>
+      <div class="metric-row"><span class="metric-label">Arm Sym Δ</span><span class="metric-val" id="mArmSym">--°</span></div>
+      <div class="metric-row"><span class="metric-label">Knee Sym Δ</span><span class="metric-val" id="mKneeSym">--°</span></div>
+      <div class="metric-divider"></div>
+      <div class="metric-row"><span class="metric-label">2D Speed (raw)</span><span class="metric-val" id="mVel">--</span></div>
+      <div class="metric-row"><span class="metric-label">Hip Vy (norm)</span><span class="metric-val" id="mHipVy">--</span></div>
+      <div class="metric-row"><span class="metric-label">L / R Ankle Vy</span><span class="metric-val" id="mAnkleVy">-- / --</span></div>
+      <div class="metric-divider"></div>
+      <div class="metric-row"><span class="metric-label">Overall Conf</span><span class="metric-val" id="mConf">--%</span></div>
+    </div>
+
     <div id="hrDisplay">❤️ <span id="hrValue">--</span> BPM</div>
     <video id="webcam" autoplay playsinline></video>
     <canvas id="canvas"></canvas>
@@ -187,6 +197,16 @@
     ];
     const JOINT_IDS = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
 
+    // Readable MediaPipe landmark names
+    const LM = {
+      L_SH: 11, R_SH: 12,
+      L_ELB: 13, R_ELB: 14,
+      L_WR: 15, R_WR: 16,
+      L_HIP: 23, R_HIP: 24,
+      L_KNEE: 25, R_KNEE: 26,
+      L_ANK: 27, R_ANK: 28
+    };
+
     let poseLandmarker;
     let currentStream = null;
     let currentFacingMode = "user";
@@ -196,56 +216,127 @@
     // HUD elements
     const mElbow = document.getElementById("mElbow");
     const mKnee = document.getElementById("mKnee");
+    const mHip = document.getElementById("mHip");
     const mLean = document.getElementById("mLean");
     const mArmSym = document.getElementById("mArmSym");
     const mKneeSym = document.getElementById("mKneeSym");
     const mVel = document.getElementById("mVel");
+    const mHipVy = document.getElementById("mHipVy");
+    const mAnkleVy = document.getElementById("mAnkleVy");
     const mConf = document.getElementById("mConf");
 
-    // --- Fast Client-Side Math & Smoothing ---
-    const ALPHA = 0.25;
-    let smoothed = {}, prevCom = null, prevTimeMs = null;
+    // --- Smoothing & History State ---
+    const ALPHA = 0.25; // EMA smoothing factor
+    let smoothed = {};
+    let prev = null; // Stores previous positions & timestamp for velocity
+
+    function resetTrackingState() {
+      smoothed = {};
+      prev = null;
+    }
 
     function smoothVal(key, val) {
       smoothed[key] = smoothed[key] === undefined ? val : ALPHA * val + (1 - ALPHA) * smoothed[key];
       return smoothed[key];
     }
 
+    // Average visibility (0–100%) across any list of landmark indices
+    function avgConfidence(lm, ids) {
+      const sum = ids.reduce((total, id) => total + (lm[id].visibility ?? 1), 0);
+      return (sum / ids.length) * 100;
+    }
+
+    // Angle at joint B formed by A -> B -> C (0°–180°)
     function calcAngle(a, b, c) {
       const rad = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
-      let angle = Math.abs((rad * 180.0) / Math.PI);
-      return angle > 180 ? 360 - angle : angle;
+      let deg = Math.abs((rad * 180.0) / Math.PI);
+      return deg > 180 ? 360 - deg : deg;
+    }
+
+    // Format a subtle confidence tag e.g. "(95%)"
+    function confTag(pct) {
+      return `<span class="conf">(${Math.round(pct)}%)</span>`;
     }
 
     function updateMetricsHUD(lm, nowMs) {
-      const lElbow = smoothVal("lElbow", calcAngle(lm[11], lm[13], lm[15]));
-      const rElbow = smoothVal("rElbow", calcAngle(lm[12], lm[14], lm[16]));
-      const lKnee = smoothVal("lKnee", calcAngle(lm[23], lm[25], lm[27]));
-      const rKnee = smoothVal("rKnee", calcAngle(lm[24], lm[26], lm[28]));
+      // 1. Joint angles + per-metric confidence (average of the 3 joints used)
+      const lElbow = smoothVal("lElbow", calcAngle(lm[LM.L_SH], lm[LM.L_ELB], lm[LM.L_WR]));
+      const rElbow = smoothVal("rElbow", calcAngle(lm[LM.R_SH], lm[LM.R_ELB], lm[LM.R_WR]));
+      const lElbowConf = avgConfidence(lm, [LM.L_SH, LM.L_ELB, LM.L_WR]);
+      const rElbowConf = avgConfidence(lm, [LM.R_SH, LM.R_ELB, LM.R_WR]);
 
-      const midShX = (lm[11].x + lm[12].x) / 2, midShY = (lm[11].y + lm[12].y) / 2;
-      const midHipX = (lm[23].x + lm[24].x) / 2, midHipY = (lm[23].y + lm[24].y) / 2;
-      const lean = smoothVal("lean", Math.abs((Math.atan2(midShX - midHipX, midHipY - midShY) * 180.0) / Math.PI));
+      const lKnee = smoothVal("lKnee", calcAngle(lm[LM.L_HIP], lm[LM.L_KNEE], lm[LM.L_ANK]));
+      const rKnee = smoothVal("rKnee", calcAngle(lm[LM.R_HIP], lm[LM.R_KNEE], lm[LM.R_ANK]));
+      const lKneeConf = avgConfidence(lm, [LM.L_HIP, LM.L_KNEE, LM.L_ANK]);
+      const rKneeConf = avgConfidence(lm, [LM.R_HIP, LM.R_KNEE, LM.R_ANK]);
 
-      const comX = (midShX + midHipX) / 2, comY = (midShY + midHipY) / 2;
-      let vel = 0;
-      if (prevCom && prevTimeMs !== null) {
-        const dt = (nowMs - prevTimeMs) / 1000;
-        if (dt > 0.005) vel = smoothVal("vel", Math.hypot(comX - prevCom.x, comY - prevCom.y) / dt);
+      // Hip flexion angle: Shoulder -> Hip -> Knee (180° = straight, 90° = seated/bent)
+      const lHipFlex = smoothVal("lHipFlex", calcAngle(lm[LM.L_SH], lm[LM.L_HIP], lm[LM.L_KNEE]));
+      const rHipFlex = smoothVal("rHipFlex", calcAngle(lm[LM.R_SH], lm[LM.R_HIP], lm[LM.R_KNEE]));
+      const lHipConf = avgConfidence(lm, [LM.L_SH, LM.L_HIP, LM.L_KNEE]);
+      const rHipConf = avgConfidence(lm, [LM.R_SH, LM.R_HIP, LM.R_KNEE]);
+
+      // 2. Torso midpoints, height (for normalization), and body lean vs vertical
+      const midShX = (lm[LM.L_SH].x + lm[LM.R_SH].x) / 2;
+      const midShY = (lm[LM.L_SH].y + lm[LM.R_SH].y) / 2;
+      const midHipX = (lm[LM.L_HIP].x + lm[LM.R_HIP].x) / 2;
+      const midHipY = (lm[LM.L_HIP].y + lm[LM.R_HIP].y) / 2;
+
+      const torsoH = Math.max(0.05, Math.hypot(midShX - midHipX, midShY - midHipY));
+      const torsoLean = smoothVal(
+        "lean",
+        Math.abs((Math.atan2(midShX - midHipX, midHipY - midShY) * 180.0) / Math.PI)
+      );
+      const torsoConf = avgConfidence(lm, [LM.L_SH, LM.R_SH, LM.L_HIP, LM.R_HIP]);
+
+      // 3. Left-Right symmetry deltas + combined confidence
+      const armSym = Math.abs(lElbow - rElbow);
+      const armSymConf = (lElbowConf + rElbowConf) / 2;
+      const kneeSym = Math.abs(lKnee - rKnee);
+      const kneeSymConf = (lKneeConf + rKneeConf) / 2;
+
+      // 4. Velocities (raw 2D speed + torso-normalized vertical velocities)
+      //    Negative Vy = moving UP on screen; Positive Vy = moving DOWN
+      const comX = (midShX + midHipX) / 2;
+      const comY = (midShY + midHipY) / 2;
+      const lAnkleY = lm[LM.L_ANK].y;
+      const rAnkleY = lm[LM.R_ANK].y;
+
+      let vel2D = 0;
+      let hipVyNorm = 0;
+      let lAnkleVyNorm = 0;
+      let rAnkleVyNorm = 0;
+
+      if (prev) {
+        const dt = (nowMs - prev.timeMs) / 1000;
+        if (dt > 0.005) {
+          vel2D = smoothVal("vel2D", Math.hypot(comX - prev.comX, comY - prev.comY) / dt);
+          hipVyNorm = smoothVal("hipVyNorm", ((midHipY - prev.midHipY) / dt) / torsoH);
+          lAnkleVyNorm = smoothVal("lAnkleVyNorm", ((lAnkleY - prev.lAnkleY) / dt) / torsoH);
+          rAnkleVyNorm = smoothVal("rAnkleVyNorm", ((rAnkleY - prev.rAnkleY) / dt) / torsoH);
+        }
       }
-      prevCom = { x: comX, y: comY };
-      prevTimeMs = nowMs;
 
-      const avgVis = JOINT_IDS.reduce((s, id) => s + (lm[id].visibility ?? 1), 0) / JOINT_IDS.length;
-      const conf = smoothVal("conf", avgVis * 100);
+      prev = { timeMs: nowMs, comX, comY, midHipY, lAnkleY, rAnkleY };
 
-      mElbow.innerText = `${Math.round(lElbow)}° / ${Math.round(rElbow)}°`;
-      mKnee.innerText = `${Math.round(lKnee)}° / ${Math.round(rKnee)}°`;
-      mLean.innerText = `${Math.round(lean)}°`;
-      mArmSym.innerText = `${Math.round(Math.abs(lElbow - rElbow))}°`;
-      mKneeSym.innerText = `${Math.round(Math.abs(lKnee - rKnee))}°`;
-      mVel.innerText = `${vel.toFixed(2)} u/s`;
-      mConf.innerText = `${Math.round(conf)}%`;
+      const hipVelConf = avgConfidence(lm, [LM.L_HIP, LM.R_HIP]);
+      const lAnkleConf = avgConfidence(lm, [LM.L_ANK]);
+      const rAnkleConf = avgConfidence(lm, [LM.R_ANK]);
+
+      // 5. Overall confidence across the 12 core joints
+      const overallConf = smoothVal("overallConf", avgConfidence(lm, JOINT_IDS));
+
+      // 6. Render HUD
+      mElbow.innerHTML = `${Math.round(lElbow)}°${confTag(lElbowConf)} / ${Math.round(rElbow)}°${confTag(rElbowConf)}`;
+      mKnee.innerHTML = `${Math.round(lKnee)}°${confTag(lKneeConf)} / ${Math.round(rKnee)}°${confTag(rKneeConf)}`;
+      mHip.innerHTML = `${Math.round(lHipFlex)}°${confTag(lHipConf)} / ${Math.round(rHipFlex)}°${confTag(rHipConf)}`;
+      mLean.innerHTML = `${Math.round(torsoLean)}°${confTag(torsoConf)}`;
+      mArmSym.innerHTML = `${Math.round(armSym)}°${confTag(armSymConf)}`;
+      mKneeSym.innerHTML = `${Math.round(kneeSym)}°${confTag(kneeSymConf)}`;
+      mVel.innerHTML = `${vel2D.toFixed(2)} u/s${confTag(torsoConf)}`;
+      mHipVy.innerHTML = `${hipVyNorm.toFixed(2)} TH/s${confTag(hipVelConf)}`;
+      mAnkleVy.innerHTML = `${lAnkleVyNorm.toFixed(2)}${confTag(lAnkleConf)} / ${rAnkleVyNorm.toFixed(2)}${confTag(rAnkleConf)}`;
+      mConf.innerText = `${Math.round(overallConf)}%`;
     }
 
     // --- Bluetooth (WHOOP Heart Rate) ---
@@ -319,8 +410,7 @@
 
       status.innerText = `Starting ${currentFacingMode === "user" ? "front" : "back"} camera...`;
       lastVideoTime = -1;
-      prevCom = null;
-      prevTimeMs = null;
+      resetTrackingState();
 
       currentStream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: currentFacingMode } }
