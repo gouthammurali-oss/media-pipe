@@ -99,24 +99,23 @@
       position: absolute;
       top: 12px;
       left: 12px;
-      background: rgba(0, 0, 0, 0.76);
+      background: rgba(0, 0, 0, 0.72);
       border: 1px solid rgba(0, 229, 255, 0.45);
       border-radius: 10px;
       padding: 8px 12px;
-      font-size: 11px;
+      font-size: 12px;
       line-height: 1.5;
       color: #e0f7fa;
       font-variant-numeric: tabular-nums;
       z-index: 2;
-      min-width: 220px;
+      min-width: 145px;
       pointer-events: none;
     }
 
     .metric-row {
       display: flex;
       justify-content: space-between;
-      align-items: baseline;
-      gap: 10px;
+      gap: 12px;
     }
 
     .metric-label {
@@ -126,18 +125,10 @@
     .metric-val {
       font-weight: 600;
       color: #00e5ff;
-      text-align: right;
-    }
-
-    .conf {
-      color: #80cbc4;
-      font-weight: 400;
-      font-size: 10px;
-      margin-left: 3px;
     }
 
     .metric-divider {
-      border-top: 1px solid rgba(255, 255, 255, 0.14);
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
       margin: 4px 0;
     }
   </style>
@@ -152,23 +143,22 @@
   </div>
   <div id="status">Tap "Start Camera" or "Connect WHOOP (HR)"</div>
 
-  <div class="canvas-wrapper">
-    <div id="metricsHud">
-      <div class="metric-row"><span class="metric-label">L / R Elbow</span><span class="metric-val" id="mElbow">--° / --°</span></div>
-      <div class="metric-row"><span class="metric-label">L / R Knee</span><span class="metric-val" id="mKnee">--° / --°</span></div>
-      <div class="metric-row"><span class="metric-label">L / R Hip Flex</span><span class="metric-val" id="mHip">--° / --°</span></div>
-      <div class="metric-row"><span class="metric-label">Torso Lean</span><span class="metric-val" id="mLean">--°</span></div>
-      <div class="metric-divider"></div>
-      <div class="metric-row"><span class="metric-label">Arm Sym Δ</span><span class="metric-val" id="mArmSym">--°</span></div>
-      <div class="metric-row"><span class="metric-label">Knee Sym Δ</span><span class="metric-val" id="mKneeSym">--°</span></div>
-      <div class="metric-divider"></div>
-      <div class="metric-row"><span class="metric-label">2D Speed (raw)</span><span class="metric-val" id="mVel">--</span></div>
-      <div class="metric-row"><span class="metric-label">Hip Vy (norm)</span><span class="metric-val" id="mHipVy">--</span></div>
-      <div class="metric-row"><span class="metric-label">L / R Ankle Vy</span><span class="metric-val" id="mAnkleVy">-- / --</span></div>
-      <div class="metric-divider"></div>
-      <div class="metric-row"><span class="metric-label">Overall Conf</span><span class="metric-val" id="mConf">--%</span></div>
-    </div>
+  <!-- Heads-Up Display (HUD) for live angles, confidence, exercise, and reps -->
+  <div id="metricsHud">
+    <div class="metric-row"><span class="metric-label">L / R Elbow</span><span class="metric-val" id="mElbow">--° / --°</span></div>
+    <div class="metric-row"><span class="metric-label">L / R Knee</span><span class="metric-val" id="mKnee">--° / --°</span></div>
+    <div class="metric-row"><span class="metric-label">Torso Lean</span><span class="metric-val" id="mLean">--°</span></div>
+    <div class="metric-divider"></div>
+    <div class="metric-row"><span class="metric-label">Arm Sym Δ</span><span class="metric-val" id="mArmSym">--°</span></div>
+    <div class="metric-row"><span class="metric-label">Knee Sym Δ</span><span class="metric-val" id="mKneeSym">--°</span></div>
+    <div class="metric-row"><span class="metric-label">Velocity</span><span class="metric-val" id="mVel">--</span></div>
+    <div class="metric-row"><span class="metric-label">Confidence</span><span class="metric-val" id="mConf">--%</span></div>
+    <div class="metric-divider"></div>
+    <div class="metric-row"><span class="metric-label">Exercise</span><span class="metric-val" id="mExercise">IDLE</span></div>
+    <div class="metric-row"><span class="metric-label">Reps</span><span class="metric-val" id="mReps">0</span></div>
+  </div>
 
+  <div class="canvas-wrapper">
     <div id="hrDisplay">❤️ <span id="hrValue">--</span> BPM</div>
     <video id="webcam" autoplay playsinline></video>
     <canvas id="canvas"></canvas>
@@ -187,7 +177,7 @@
     const hrValue = document.getElementById("hrValue");
     const status = document.getElementById("status");
 
-    // Simplified stick-man bones
+    // Simplified stick-man bones (pairs of MediaPipe landmark indices)
     const STICK_CONNECTIONS = [
       [11, 12], [11, 23], [12, 24], [23, 24], // torso
       [11, 13], [13, 15],                     // left arm
@@ -196,16 +186,6 @@
       [24, 26], [26, 28]                      // right leg
     ];
     const JOINT_IDS = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
-
-    // Readable MediaPipe landmark names
-    const LM = {
-      L_SH: 11, R_SH: 12,
-      L_ELB: 13, R_ELB: 14,
-      L_WR: 15, R_WR: 16,
-      L_HIP: 23, R_HIP: 24,
-      L_KNEE: 25, R_KNEE: 26,
-      L_ANK: 27, R_ANK: 28
-    };
 
     let poseLandmarker;
     let currentStream = null;
@@ -216,130 +196,245 @@
     // HUD elements
     const mElbow = document.getElementById("mElbow");
     const mKnee = document.getElementById("mKnee");
-    const mHip = document.getElementById("mHip");
     const mLean = document.getElementById("mLean");
     const mArmSym = document.getElementById("mArmSym");
     const mKneeSym = document.getElementById("mKneeSym");
     const mVel = document.getElementById("mVel");
-    const mHipVy = document.getElementById("mHipVy");
-    const mAnkleVy = document.getElementById("mAnkleVy");
     const mConf = document.getElementById("mConf");
+    const mExercise = document.getElementById("mExercise");
+    const mReps = document.getElementById("mReps");
 
-    // --- Smoothing & History State ---
-    const ALPHA = 0.25; // EMA smoothing factor
-    let smoothed = {};
-    let prev = null; // Stores previous positions & timestamp for velocity
-
-    function resetTrackingState() {
-      smoothed = {};
-      prev = null;
-    }
+    // =========================================================================
+    // 1. FAST CLIENT-SIDE MATH & SMOOTHING
+    // =========================================================================
+    const ALPHA = 0.25; // Exponential Moving Average (EMA) smoothing factor (lower = smoother, higher = faster response)
+    let smoothed = {}, prevCom = null, prevTimeMs = null;
 
     function smoothVal(key, val) {
       smoothed[key] = smoothed[key] === undefined ? val : ALPHA * val + (1 - ALPHA) * smoothed[key];
       return smoothed[key];
     }
 
-    // Average visibility (0–100%) across any list of landmark indices
-    function avgConfidence(lm, ids) {
-      const sum = ids.reduce((total, id) => total + (lm[id].visibility ?? 1), 0);
-      return (sum / ids.length) * 100;
-    }
-
-    // Angle at joint B formed by A -> B -> C (0°–180°)
+    // Calculates the interior angle (0° to 180°) at joint B formed by points A -> B -> C
     function calcAngle(a, b, c) {
       const rad = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
-      let deg = Math.abs((rad * 180.0) / Math.PI);
-      return deg > 180 ? 360 - deg : deg;
+      let angle = Math.abs((rad * 180.0) / Math.PI);
+      return angle > 180 ? 360 - angle : angle;
     }
 
-    // Format a subtle confidence tag e.g. "(95%)"
-    function confTag(pct) {
-      return `<span class="conf">(${Math.round(pct)}%)</span>`;
+    // =========================================================================
+    // 2. EXERCISE DETECTION (3s DFT) & REP COUNTING (HYSTERESIS + FIRST-REP FIX)
+    // =========================================================================
+    const MIN_KNEE_CONF = 0.65;  // Confidence gate: ignore knee angles if visibility < 65%
+    const WINDOW_MS = 3000;      // 3-second rolling window for Fourier analysis
+    const SAMPLE_RATE = 10;      // Resample uneven camera FPS to a fixed 10 Hz
+    const N_SAMPLES = (WINDOW_MS / 1000) * SAMPLE_RATE; // 30 evenly spaced samples
+    const FFT_INTERVAL_MS = 500; // Re-run exercise detection every 0.5 seconds
+
+    // Hysteresis thresholds for squats (prevents double-counting jitter near the bottom)
+    const SQUAT_DOWN_ANGLE = 100; // Must bend below 100° to enter "DOWN" state
+    const SQUAT_UP_ANGLE = 150;   // Must stand back above 150° to complete the rep
+
+    // Rolling state variables
+    let angleHistory = [];       // Stores recent CONFIDENT frames: [{ t, lKnee, rKnee, lElbow, rElbow }]
+    let lastFftTime = 0;         // Timestamp of last DFT run
+    let currentExercise = "IDLE";
+    let repState = "UP";         // Current phase of the squat cycle ("UP" or "DOWN")
+
+    // First-rep lag fix:
+    // While the 3-second DFT window is still warming up (state is "IDLE"),
+    // we temporarily store completed squat cycles here. As soon as DFT confirms
+    // "SQUAT", we credit them to reps.SQUAT so Rep #1 is never missed.
+    let pendingSquatReps = 0;
+    let lastPendingRepTime = 0;
+
+    let reps = { SQUAT: 0, JUMPING_JACK: 0 };
+
+    // Clears buffers & state when switching cameras (keeps total rep count or resets as needed)
+    function resetExerciseState() {
+      angleHistory = [];
+      lastFftTime = 0;
+      currentExercise = "IDLE";
+      repState = "UP";
+      pendingSquatReps = 0;
+      lastPendingRepTime = 0;
     }
 
-    function updateMetricsHUD(lm, nowMs) {
-      // 1. Joint angles + per-metric confidence (average of the 3 joints used)
-      const lElbow = smoothVal("lElbow", calcAngle(lm[LM.L_SH], lm[LM.L_ELB], lm[LM.L_WR]));
-      const rElbow = smoothVal("rElbow", calcAngle(lm[LM.R_SH], lm[LM.R_ELB], lm[LM.R_WR]));
-      const lElbowConf = avgConfidence(lm, [LM.L_SH, LM.L_ELB, LM.L_WR]);
-      const rElbowConf = avgConfidence(lm, [LM.R_SH, LM.R_ELB, LM.R_WR]);
+    // Returns the WEAKEST visibility score (0.0 to 1.0) among the 3 landmarks of a joint.
+    // Example: for the knee (hip, knee, ankle), if the ankle drops out of frame, this drops low.
+    function jointConfidence(lm, ids) {
+      return Math.min(...ids.map(id => lm[id].visibility ?? 1));
+    }
 
-      const lKnee = smoothVal("lKnee", calcAngle(lm[LM.L_HIP], lm[LM.L_KNEE], lm[LM.L_ANK]));
-      const rKnee = smoothVal("rKnee", calcAngle(lm[LM.R_HIP], lm[LM.R_KNEE], lm[LM.R_ANK]));
-      const lKneeConf = avgConfidence(lm, [LM.L_HIP, LM.L_KNEE, LM.L_ANK]);
-      const rKneeConf = avgConfidence(lm, [LM.R_HIP, LM.R_KNEE, LM.R_ANK]);
+    // Resamples uneven frame timestamps into exactly N_SAMPLES evenly spaced points.
+    // Required so that each DFT frequency bin represents the exact same Hz on every device.
+    function resample(history, key, nowMs) {
+      const out = new Array(N_SAMPLES);
+      const startMs = nowMs - WINDOW_MS;
+      let j = 0;
+      for (let i = 0; i < N_SAMPLES; i++) {
+        const targetT = startMs + (i / SAMPLE_RATE) * 1000;
+        while (j < history.length - 1 && history[j + 1].t < targetT) j++;
+        out[i] = history[j][key];
+      }
+      return out;
+    }
 
-      // Hip flexion angle: Shoulder -> Hip -> Knee (180° = straight, 90° = seated/bent)
-      const lHipFlex = smoothVal("lHipFlex", calcAngle(lm[LM.L_SH], lm[LM.L_HIP], lm[LM.L_KNEE]));
-      const rHipFlex = smoothVal("rHipFlex", calcAngle(lm[LM.R_SH], lm[LM.R_HIP], lm[LM.R_KNEE]));
-      const lHipConf = avgConfidence(lm, [LM.L_SH, LM.L_HIP, LM.L_KNEE]);
-      const rHipConf = avgConfidence(lm, [LM.R_SH, LM.R_HIP, LM.R_KNEE]);
+    // Lightweight Discrete Fourier Transform (DFT) on 30 samples.
+    // Finds the single strongest repeating rhythm (dominant frequency, amplitude, and phase).
+    function analyzeSignal(samples) {
+      const N = samples.length;
 
-      // 2. Torso midpoints, height (for normalization), and body lean vs vertical
-      const midShX = (lm[LM.L_SH].x + lm[LM.R_SH].x) / 2;
-      const midShY = (lm[LM.L_SH].y + lm[LM.R_SH].y) / 2;
-      const midHipX = (lm[LM.L_HIP].x + lm[LM.R_HIP].x) / 2;
-      const midHipY = (lm[LM.L_HIP].y + lm[LM.R_HIP].y) / 2;
+      // Step A: Center the signal around 0 (remove DC offset / average angle)
+      const mean = samples.reduce((a, b) => a + b, 0) / N;
 
-      const torsoH = Math.max(0.05, Math.hypot(midShX - midHipX, midShY - midHipY));
-      const torsoLean = smoothVal(
-        "lean",
-        Math.abs((Math.atan2(midShX - midHipX, midHipY - midShY) * 180.0) / Math.PI)
-      );
-      const torsoConf = avgConfidence(lm, [LM.L_SH, LM.R_SH, LM.L_HIP, LM.R_HIP]);
+      // Step B: Apply a Hann window to taper the edges and reduce false frequency spikes
+      const centered = samples.map((v, n) => {
+        const hann = 0.5 * (1 - Math.cos((2 * Math.PI * n) / (N - 1)));
+        return (v - mean) * hann;
+      });
 
-      // 3. Left-Right symmetry deltas + combined confidence
-      const armSym = Math.abs(lElbow - rElbow);
-      const armSymConf = (lElbowConf + rElbowConf) / 2;
-      const kneeSym = Math.abs(lKnee - rKnee);
-      const kneeSymConf = (lKneeConf + rKneeConf) / 2;
+      // Step C: Test frequency bins k = 1..8 (0.33 Hz to 2.67 Hz)
+      let best = { freq: 0, amp: 0, phase: 0 };
+      for (let k = 1; k <= 8; k++) {
+        let re = 0, im = 0;
+        for (let n = 0; n < N; n++) {
+          const ang = (2 * Math.PI * k * n) / N;
+          re += centered[n] * Math.cos(ang);
+          im -= centered[n] * Math.sin(ang);
+        }
+        // Multiply by 4/N (2/N standard amplitude × 2 to compensate for Hann window)
+        const amp = (4 / N) * Math.hypot(re, im);
+        if (amp > best.amp) {
+          best = {
+            freq: (k * SAMPLE_RATE) / N, // Speed in reps/second (Hz)
+            amp,                         // Range of motion (degrees from midpoint)
+            phase: Math.atan2(im, re)    // Timing offset in radians
+          };
+        }
+      }
+      return best;
+    }
 
-      // 4. Velocities (raw 2D speed + torso-normalized vertical velocities)
-      //    Negative Vy = moving UP on screen; Positive Vy = moving DOWN
-      const comX = (midShX + midHipX) / 2;
-      const comY = (midShY + midHipY) / 2;
-      const lAnkleY = lm[LM.L_ANK].y;
-      const rAnkleY = lm[LM.R_ANK].y;
+    // Computes the shortest angular difference (0° to 180°) between two phase values
+    function phaseDiffDeg(p1, p2) {
+      let d = Math.abs(p1 - p2) * (180 / Math.PI);
+      return d > 180 ? 360 - d : d;
+    }
 
-      let vel2D = 0;
-      let hipVyNorm = 0;
-      let lAnkleVyNorm = 0;
-      let rAnkleVyNorm = 0;
+    // Main dual-pipeline function called once per frame from updateMetricsHUD
+    function updateExerciseAndReps(nowMs, lKnee, rKnee, lElbow, rElbow, lKneeConf, rKneeConf) {
+      // 0. Always prune stale frames older than the 3-second rolling window
+      while (angleHistory.length && nowMs - angleHistory[0].t > WINDOW_MS) {
+        angleHistory.shift();
+      }
 
-      if (prev) {
-        const dt = (nowMs - prev.timeMs) / 1000;
-        if (dt > 0.005) {
-          vel2D = smoothVal("vel2D", Math.hypot(comX - prev.comX, comY - prev.comY) / dt);
-          hipVyNorm = smoothVal("hipVyNorm", ((midHipY - prev.midHipY) / dt) / torsoH);
-          lAnkleVyNorm = smoothVal("lAnkleVyNorm", ((lAnkleY - prev.lAnkleY) / dt) / torsoH);
-          rAnkleVyNorm = smoothVal("rAnkleVyNorm", ((rAnkleY - prev.rAnkleY) / dt) / torsoH);
+      // 1. CONFIDENCE GATE:
+      //    If either knee's weakest landmark is below 65%, pause both the DFT buffer
+      //    and the rep counter so noisy/missing legs cannot trigger phantom squats or reps.
+      const kneesConfident = lKneeConf >= MIN_KNEE_CONF && rKneeConf >= MIN_KNEE_CONF;
+      if (!kneesConfident) {
+        mExercise.innerText = "LOW CONF";
+        mReps.innerText = reps.SQUAT;
+        return;
+      }
+
+      // 2. Push ONLY confident frames into the 3-second rolling buffer
+      angleHistory.push({ t: nowMs, lKnee, rKnee, lElbow, rElbow });
+
+      // 3. REP COUNTER PIPELINE (runs frame-by-frame on every confident frame)
+      //    Tracks squat cycles EVEN while currentExercise is "IDLE" so Rep #1 is not missed.
+      const kneeAvg = (lKnee + rKnee) / 2;
+      if (repState === "UP" && kneeAvg < SQUAT_DOWN_ANGLE) {
+        repState = "DOWN";
+      } else if (repState === "DOWN" && kneeAvg > SQUAT_UP_ANGLE) {
+        if (currentExercise === "SQUAT") {
+          reps.SQUAT++;
+        } else {
+          // Hold as a candidate rep until DFT confirms a squat pattern
+          pendingSquatReps++;
+          lastPendingRepTime = nowMs;
+        }
+        repState = "UP";
+      }
+
+      // Expire pending reps if the user bent down once but never continued into a squat set
+      if (currentExercise !== "SQUAT" && pendingSquatReps > 0 && nowMs - lastPendingRepTime > WINDOW_MS) {
+        pendingSquatReps = 0;
+      }
+
+      // 4. EXERCISE DETECTION PIPELINE (runs DFT every 0.5 seconds once >= 15 confident frames exist)
+      if (nowMs - lastFftTime >= FFT_INTERVAL_MS && angleHistory.length >= 15) {
+        lastFftTime = nowMs;
+
+        const lK = analyzeSignal(resample(angleHistory, "lKnee", nowMs));
+        const rK = analyzeSignal(resample(angleHistory, "rKnee", nowMs));
+        const kneePhaseDiff = phaseDiffDeg(lK.phase, rK.phase);
+        const kneeAmp = (lK.amp + rK.amp) / 2;
+
+        // Squat signature:
+        // - Frequency between 0.2 Hz and 0.9 Hz (roughly 1 squat every 1.1s to 5s)
+        // - Amplitude > 25° (big enough knee bend to exclude minor weight shifts)
+        // - Phase difference < 45° (both knees bending and straightening in sync)
+        if (lK.freq >= 0.2 && lK.freq <= 0.9 && kneeAmp > 25 && kneePhaseDiff < 45) {
+          if (currentExercise !== "SQUAT") {
+            // Transitioning into SQUAT: credit any pending reps (e.g., Rep #1!) immediately
+            reps.SQUAT += pendingSquatReps;
+            pendingSquatReps = 0;
+          }
+          currentExercise = "SQUAT";
+        } else {
+          currentExercise = "IDLE";
         }
       }
 
-      prev = { timeMs: nowMs, comX, comY, midHipY, lAnkleY, rAnkleY };
-
-      const hipVelConf = avgConfidence(lm, [LM.L_HIP, LM.R_HIP]);
-      const lAnkleConf = avgConfidence(lm, [LM.L_ANK]);
-      const rAnkleConf = avgConfidence(lm, [LM.R_ANK]);
-
-      // 5. Overall confidence across the 12 core joints
-      const overallConf = smoothVal("overallConf", avgConfidence(lm, JOINT_IDS));
-
-      // 6. Render HUD
-      mElbow.innerHTML = `${Math.round(lElbow)}°${confTag(lElbowConf)} / ${Math.round(rElbow)}°${confTag(rElbowConf)}`;
-      mKnee.innerHTML = `${Math.round(lKnee)}°${confTag(lKneeConf)} / ${Math.round(rKnee)}°${confTag(rKneeConf)}`;
-      mHip.innerHTML = `${Math.round(lHipFlex)}°${confTag(lHipConf)} / ${Math.round(rHipFlex)}°${confTag(rHipConf)}`;
-      mLean.innerHTML = `${Math.round(torsoLean)}°${confTag(torsoConf)}`;
-      mArmSym.innerHTML = `${Math.round(armSym)}°${confTag(armSymConf)}`;
-      mKneeSym.innerHTML = `${Math.round(kneeSym)}°${confTag(kneeSymConf)}`;
-      mVel.innerHTML = `${vel2D.toFixed(2)} u/s${confTag(torsoConf)}`;
-      mHipVy.innerHTML = `${hipVyNorm.toFixed(2)} TH/s${confTag(hipVelConf)}`;
-      mAnkleVy.innerHTML = `${lAnkleVyNorm.toFixed(2)}${confTag(lAnkleConf)} / ${rAnkleVyNorm.toFixed(2)}${confTag(rAnkleConf)}`;
-      mConf.innerText = `${Math.round(overallConf)}%`;
+      // 5. Update HUD display
+      mExercise.innerText = currentExercise;
+      mReps.innerText = reps.SQUAT;
     }
 
-    // --- Bluetooth (WHOOP Heart Rate) ---
+    // =========================================================================
+    // 3. METRICS HUD UPDATE (called on every detected pose frame)
+    // =========================================================================
+    function updateMetricsHUD(lm, nowMs) {
+      const lElbow = smoothVal("lElbow", calcAngle(lm[11], lm[13], lm[15]));
+      const rElbow = smoothVal("rElbow", calcAngle(lm[12], lm[14], lm[16]));
+      const lKnee = smoothVal("lKnee", calcAngle(lm[23], lm[25], lm[27]));
+      const rKnee = smoothVal("rKnee", calcAngle(lm[24], lm[26], lm[28]));
+
+      const midShX = (lm[11].x + lm[12].x) / 2, midShY = (lm[11].y + lm[12].y) / 2;
+      const midHipX = (lm[23].x + lm[24].x) / 2, midHipY = (lm[23].y + lm[24].y) / 2;
+      const lean = smoothVal("lean", Math.abs((Math.atan2(midShX - midHipX, midHipY - midShY) * 180.0) / Math.PI));
+
+      const comX = (midShX + midHipX) / 2, comY = (midShY + midHipY) / 2;
+      let vel = 0;
+      if (prevCom && prevTimeMs !== null) {
+        const dt = (nowMs - prevTimeMs) / 1000;
+        if (dt > 0.005) vel = smoothVal("vel", Math.hypot(comX - prevCom.x, comY - prevCom.y) / dt);
+      }
+      prevCom = { x: comX, y: comY };
+      prevTimeMs = nowMs;
+
+      const avgVis = JOINT_IDS.reduce((s, id) => s + (lm[id].visibility ?? 1), 0) / JOINT_IDS.length;
+      const conf = smoothVal("conf", avgVis * 100);
+
+      mElbow.innerText = `${Math.round(lElbow)}° / ${Math.round(rElbow)}°`;
+      mKnee.innerText = `${Math.round(lKnee)}° / ${Math.round(rKnee)}°`;
+      mLean.innerText = `${Math.round(lean)}°`;
+      mArmSym.innerText = `${Math.round(Math.abs(lElbow - rElbow))}°`;
+      mKneeSym.innerText = `${Math.round(Math.abs(lKnee - rKnee))}°`;
+      mVel.innerText = `${vel.toFixed(2)} u/s`;
+      mConf.innerText = `${Math.round(conf)}%`;
+
+      // Compute per-knee confidence (hip, knee, ankle) and feed the dual pipeline
+      const lKneeConf = jointConfidence(lm, [23, 25, 27]);
+      const rKneeConf = jointConfidence(lm, [24, 26, 28]);
+      updateExerciseAndReps(nowMs, lKnee, rKnee, lElbow, rElbow, lKneeConf, rKneeConf);
+    }
+
+    // =========================================================================
+    // 4. BLUETOOTH (WHOOP HEART RATE)
+    // =========================================================================
     let bleDevice = null;
 
     function parseHeartRate(dataView) {
@@ -385,7 +480,9 @@
       }
     }
 
-    // --- MediaPipe Pose ---
+    // =========================================================================
+    // 5. MEDIAPIPE POSE & CAMERA LOOP
+    // =========================================================================
     async function init() {
       startBtn.disabled = true;
       status.innerText = "Loading MediaPipe Pose model...";
@@ -410,7 +507,9 @@
 
       status.innerText = `Starting ${currentFacingMode === "user" ? "front" : "back"} camera...`;
       lastVideoTime = -1;
-      resetTrackingState();
+      prevCom = null;
+      prevTimeMs = null;
+      resetExerciseState(); // Clear old DFT window and pending reps on camera switch
 
       currentStream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: currentFacingMode } }
@@ -451,6 +550,7 @@
           const h = canvas.height;
           updateMetricsHUD(lm, startTimeMs);
 
+          // Draw bones
           ctx.strokeStyle = "#FFFFFF";
           ctx.lineWidth = 6;
           ctx.lineCap = "round";
@@ -463,6 +563,7 @@
             ctx.stroke();
           }
 
+          // Draw head
           const nose = lm[0], lEar = lm[7], rEar = lm[8];
           const headX = nose.x * w;
           const headY = nose.y * h;
@@ -471,12 +572,14 @@
           ctx.arc(headX, headY, headR, 0, 2 * Math.PI);
           ctx.stroke();
 
+          // Draw neck
           const lSh = lm[11], rSh = lm[12];
           ctx.beginPath();
           ctx.moveTo(headX, headY + headR);
           ctx.lineTo(((lSh.x + rSh.x) / 2) * w, ((lSh.y + rSh.y) / 2) * h);
           ctx.stroke();
 
+          // Draw joints
           ctx.fillStyle = "#00FFFF";
           for (const j of JOINT_IDS) {
             ctx.beginPath();
